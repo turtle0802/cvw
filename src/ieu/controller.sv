@@ -59,6 +59,9 @@ module controller import cvw::*; #(parameter cvw_t P) (
   output logic        IFUPrefetchE,            // instruction prefetch
   output logic        LSUPrefetchM,            // data prefetch
   output logic [1:0]  ForwardAE, ForwardBE,    // Select signals for forwarding multiplexers
+  output logic [1:0]  ForwardCE,               // Forwarding select for the xqmac8 accumulator (rd read as a source)
+  output logic        XqmacE, XrequantE,       // Custom-0 xqmac8 / xrequant in Execute stage (to MDU)
+  output logic        MDUDepStallD,            // Stall caused by an instruction depending on an MDU result (perf counter)
   // Memory stage control signals
   input  logic        StallM, FlushM,          // Stall, flush Memory stage
   output logic [1:0]  MemRWE,                  // Mem read/write: MemRWE[1] = 1 for read, MemRWE[0] = 1 for write
@@ -151,6 +154,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
   logic        FCvtIntStallD, MDUStallD, CSRRdStallD; // Stall due to fcvt to integer, multiply/divide, CSR read
   logic        FunctCZeroD;                    // Funct7 and Funct3 indicate czero.* (not including Op check)
   logic        BUW64D;                         // Indicates if it is a .uw type B instruction in Decode Stage
+  logic        XqmacFunctD, XrequantFunctD;    // Custom-0 funct3/funct7 decode for xqmac8 / xrequant
+  logic        XqmacD, XrequantD;              // xqmac8 / xrequant in Decode stage
 
   // Extract fields
   assign OpD     = InstrD[6:0];
@@ -233,6 +238,12 @@ module controller import cvw::*; #(parameter cvw_t P) (
     assign IWValidFunct3D = 1'b1;
   end
 
+  // Custom-0 (opcode 0001011) project instructions, RV64 only
+  //   xqmac8   rd, rs1, rs2 : funct7 = 0000000, funct3 = 000   rd = sext32(rd + sum_i int8(rs1[i]) * int8(rs2[i]))
+  //   xrequant rd, rs1, rs2 : funct7 = 0000000, funct3 = 001   rd = sat127(round_away(int32(rs1) * int32(rs2) / 2^31))
+  assign XqmacFunctD    = P.XQMAC_SUPPORTED    & (P.XLEN == 64) & (Funct7D == 7'b0000000) & (Funct3D == 3'b000);
+  assign XrequantFunctD = P.XREQUANT_SUPPORTED & (P.XLEN == 64) & (Funct7D == 7'b0000000) & (Funct3D == 3'b001);
+
   // Main Instruction Decoder
   /* verilator lint_off CASEINCOMPLETE */
   always_comb begin
@@ -277,6 +288,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
                       ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_1_0_0_0_0_00_0_0; // R-type W instructions for RV64i
                   else if (MWFunctD)
                       ControlsD = `CTRLW'b1_000_00_00_011_0_0_0_0_1_0_0_0_1_00_0_0; // W-type Multiply/Divide
+      7'b0001011: if (XqmacFunctD | XrequantFunctD)
+                      ControlsD = `CTRLW'b1_000_00_00_011_0_0_0_0_0_0_0_0_1_00_0_0; // custom-0: xqmac8 / xrequant execute in the MDU
       7'b1100011: if (BFunctD)
                       ControlsD = `CTRLW'b0_010_11_00_000_1_0_0_0_0_0_0_0_0_00_0_0; // branches
       7'b1100111: if (JRFunctD)
@@ -299,6 +312,9 @@ module controller import cvw::*; #(parameter cvw_t P) (
   assign {BaseRegWriteD, PreImmSrcD, ALUSrcAD, BaseALUSrcBD, MemRWD,
           ResultSrcD, BranchD, ALUOpD, JumpD, ALUResultSrcD, BaseW64D, CSRReadD,
           PrivilegedD, FenceXD, MDUD, AtomicD, CMOD, unused} = IllegalIEUFPUInstrD ? '0 : ControlsD;
+
+  assign XqmacD    = (OpD == 7'b0001011) & XqmacFunctD    & ~IllegalIEUFPUInstrD;
+  assign XrequantD = (OpD == 7'b0001011) & XrequantFunctD & ~IllegalIEUFPUInstrD;
 
   assign CSRZeroSrcD = (Rs1D == 0);                                     // Is a CSR instruction using zero as the source?
   assign CSRWriteD = CSRReadD & !(CSRZeroSrcD & InstrD[13]);            // Don't write if setting or clearing zeros
@@ -423,6 +439,7 @@ module controller import cvw::*; #(parameter cvw_t P) (
   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);
+  flopenrc #(2)  XcustomEReg(clk, reset, FlushE, ~StallE, {XqmacD, XrequantD}, {XqmacE, XrequantE});
 
   // Branch Logic
   //  The comparator handles both signed and unsigned branches using BranchSignedE
@@ -468,13 +485,22 @@ module controller import cvw::*; #(parameter cvw_t P) (
       else if ((Rs2E == RdW) & RegWriteW) ForwardBE = 2'b01;
   end
 
+  // xqmac8 reads rd as its accumulator: third forwarding path, same priority as A/B
+  always_comb begin
+    ForwardCE = 2'b00;
+    if (XqmacE & (RdE != 5'b0))
+      if      ((RdE == RdM) & RegWriteM) ForwardCE = 2'b10;
+      else if ((RdE == RdW) & RegWriteW) ForwardCE = 2'b01;
+  end
+
   // Stall on dependent operations that finish in Mem Stage and can't bypass in time
   // Structural hazard causes stall if any of these events occur
-  assign MatchDE = ((Rs1D == RdE) | (Rs2D == RdE)) & (RdE != 5'b0); // Decode-stage instruction source depends on result from execute stage instruction
+  assign MatchDE = ((Rs1D == RdE) | (Rs2D == RdE) | (XqmacD & (RdD == RdE))) & (RdE != 5'b0); // xqmac8 also sources rd // Decode-stage instruction source depends on result from execute stage instruction
   assign LoadStallD = (MemReadE | SCE) & MatchDE;
   assign StoreStallD = MemRWD[1] & MemRWE[0];   // Store or AMO followed by load or AMO
   assign CSRRdStallD = CSRReadE & MatchDE;
   assign MDUStallD = MDUE & MatchDE; // Int mult/div is at least two cycle latency, even when coming from the FDIV
+  assign MDUDepStallD = MDUStallD;
   assign FCvtIntStallD = FCvtIntE & MatchDE; // FPU to Integer transfers have single-cycle latency except fcvt
   assign StructuralStallD = LoadStallD | StoreStallD | CSRRdStallD | MDUStallD | FCvtIntStallD;
 endmodule

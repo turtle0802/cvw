@@ -230,3 +230,7 @@ localparam logic USE_SRAM = 0;
 localparam logic LATCH_BASED_REGISTERFILE = 0; // integer register file built from latches for smaller ASIC area, or flops for FPGAs
 
 `include "config-shared.vh"
+
+// Project custom extensions (DeiT W8A8): packed INT8 MAC and requantization
+localparam logic XQMAC_SUPPORTED = 0;
+localparam logic XREQUANT_SUPPORTED = 0;

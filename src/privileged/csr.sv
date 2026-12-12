@@ -42,6 +42,7 @@ module csr import cvw::*; #(parameter cvw_t P) (
   input  logic                     SelHPTW,                   // hardware page table walker active, so base endianness on supervisor mode
   // inputs for performance counters
   input  logic                     LoadStallD, StoreStallD,
+  input  logic                     MDUDepStallD,
   input  logic                     ICacheStallF,
   input  logic                     DCacheStallM,
   input  logic                     BPDirWrongM,
@@ -267,11 +268,11 @@ module csr import cvw::*; #(parameter cvw_t P) (
 
   // counters are always instantiated but may read as zero if not supported
   csrc #(P) counters(.clk, .reset, .StallE, .StallM, .StallW, .FlushM,
-    .InstrValidNotFlushedM, .LoadStallD, .StoreStallD, .CSRWriteM, .CSRMWriteM,
+    .InstrValidNotFlushedM, .LoadStallD, .StoreStallD, .MDUDepStallD, .CSRWriteM, .CSRMWriteM,
     .BPDirWrongM, .BTAWrongM, .RASPredPCWrongM, .IClassWrongM, .BPWrongM,
     .IClassM, .DCacheMiss, .DCacheAccess, .ICacheMiss, .ICacheAccess, .sfencevmaM,
     .InterruptM, .TrapM, .InvalidateICacheM, .ICacheStallF, .DCacheStallM, .DivBusyE, .FDivBusyE,
-    .CSRAdrM, .PrivilegeModeW, .CSRWriteValM,
+    .InstrM, .CSRAdrM, .PrivilegeModeW, .CSRWriteValM,
     .MCOUNTINHIBIT_REGW, .MCOUNTEREN_REGW, .SCOUNTEREN_REGW,
     .MTIME_CLINT, .CSRCReadValM, .IllegalCSRCAccessM);
 

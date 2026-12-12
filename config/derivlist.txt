@@ -1731,3 +1731,14 @@ IDIV_ON_FPU         0
 # Synthesis variants of the project config (same params as syn_rv64gc / syn_sram_rv64gc)
 deriv syn_rv64imc_nn rv64imc_nn syn_rv32e
 deriv syn_sram_rv64imc_nn rv64imc_nn syn_sram_rv32e
+
+# Project ISA configurations: X1 = Xqmac8, X2 = Xqmac8 + Xrequant (rv64imc_nn itself is B0)
+deriv rv64imc_nn_x1 rv64imc_nn
+XQMAC_SUPPORTED     1
+
+deriv rv64imc_nn_x2 rv64imc_nn
+XQMAC_SUPPORTED     1
+XREQUANT_SUPPORTED  1
+
+deriv syn_sram_rv64imc_nn_x1 rv64imc_nn_x1 syn_sram_rv32e
+deriv syn_sram_rv64imc_nn_x2 rv64imc_nn_x2 syn_sram_rv32e

@@ -29,6 +29,7 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   input  logic [6:0]        Funct7E,                 // Funct7 field of instruction in Execute stage
   input  logic              StallE, FlushE,          // Stall, flush Execute stage
   input  logic [1:0]        ForwardAE, ForwardBE,    // Forward ALU operands from later stages
+  input  logic [1:0]        ForwardCE,               // Forward xqmac8 accumulator (rd as source) from later stages
   input  logic              W64E, UW64E,             // W64/.uw-type instruction
   input  logic              SubArithE,               // Subtraction or arithmetic shift
   input  logic              ALUSrcAE, ALUSrcBE,      // ALU operands
@@ -44,6 +45,7 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   output logic [1:0]        FlagsE,                  // Comparison flags ({eq, lt})
   output logic [P.XLEN-1:0] IEUAdrE,                 // Address computed by ALU
   output logic [P.XLEN-1:0] ForwardedSrcAE, ForwardedSrcBE, // ALU sources before the mux chooses between them and PCE to put in srcA/B
+  output logic [P.XLEN-1:0] ForwardedSrcCE,          // xqmac8 accumulator after forwarding (to MDU)
   // Memory stage signals
   input  logic              StallM, FlushM,          // Stall, flush Memory stage
   input  logic              FWriteIntM, FCvtIntW,    // FPU writes integer register file, FPU converts float to int
@@ -83,7 +85,8 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN-1:0] MulDivResultW;                  // Multiply always comes from MDU.  Divide could come from MDU or FPU (when using fdivsqrt for integer division)
 
   // Decode stage
-  regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, ResultW, R1D, R2D);
+  logic [P.XLEN-1:0] R3D;                            // Third read port: rd of the instruction in Decode (xqmac8 accumulator)
+  regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, InstrD[11:7], ResultW, R1D, R2D, R3D);
   extend #(P)        ext(.InstrD(InstrD[31:7]), .ImmSrcD, .ImmExtD);
 
   // Execute stage pipeline register and logic
@@ -93,6 +96,13 @@ module datapath import cvw::*; #(parameter cvw_t P) (
 
   mux3  #(P.XLEN)  faemux(R1E, ResultW, IFResultM, ForwardAE, ForwardedSrcAE);
   mux3  #(P.XLEN)  fbemux(R2E, ResultW, IFResultM, ForwardBE, ForwardedSrcBE);
+  if (P.XQMAC_SUPPORTED) begin : xqmacsrc
+    logic [P.XLEN-1:0] R3E;
+    flopenrc #(P.XLEN) RD3EReg(clk, reset, FlushE, ~StallE, R3D, R3E);
+    mux3  #(P.XLEN)  fcemux(R3E, ResultW, IFResultM, ForwardCE, ForwardedSrcCE);
+  end else begin : noxqmacsrc
+    assign ForwardedSrcCE = '0;
+  end
   comparator #(P.XLEN) comp(ForwardedSrcAE, ForwardedSrcBE, BranchSignedE, FlagsE);
   mux2  #(P.XLEN)  srcamux(ForwardedSrcAE, PCE, ALUSrcAE, SrcAE);
   mux2  #(P.XLEN)  srcbmux(ForwardedSrcBE, ImmExtE, ALUSrcBE, SrcBE);

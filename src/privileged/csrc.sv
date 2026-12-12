@@ -21,6 +21,7 @@ module csrc import cvw::*; #(parameter cvw_t P) (
   input  logic              StallE, StallM, StallW,
   input  logic              FlushM,
   input  logic              InstrValidNotFlushedM, LoadStallD, StoreStallD,
+  input  logic              MDUDepStallD,                              // instruction stalled on an MDU result
   input  logic              CSRMWriteM, CSRWriteM,
   input  logic              BPDirWrongM,
   input  logic              BTAWrongM,
@@ -40,6 +41,7 @@ module csrc import cvw::*; #(parameter cvw_t P) (
   input  logic              InvalidateICacheM,
   input  logic              DivBusyE,                                  // integer divide busy
   input  logic              FDivBusyE,                                 // floating point divide busy
+  input  logic [31:0]       InstrM,                                    // instruction in Memory stage (custom counters)
   input  logic [11:0]       CSRAdrM,
   input  logic [1:0]        PrivilegeModeW,
   input  logic [P.XLEN-1:0] CSRWriteValM,
@@ -67,6 +69,7 @@ module csrc import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN-1:0]       HPMCOUNTERH_REGW[P.COUNTERS-1:0];
   logic [P.XLEN-1:0]       MHPMEVENT_REGW[HPMEVENTTOP:3];
   logic                    LoadStallE, LoadStallM;
+  logic                    MDUDepStallE, MDUDepStallM;
   logic                    StoreStallE, StoreStallM;
   logic [P.COUNTERS-1:0]   WriteHPMCOUNTERM;
   logic [P.COUNTERS-1:0]   WriteHPMCOUNTERHM;
@@ -83,6 +86,8 @@ module csrc import cvw::*; #(parameter cvw_t P) (
   // Interface signals
   flopenrc #(1) LoadStallEReg(.clk, .reset, .clear(1'b0), .en(~StallE), .d(LoadStallD), .q(LoadStallE));  // don't flush the load stall during a load stall.
   flopenrc #(1) LoadStallMReg(.clk, .reset, .clear(FlushM), .en(~StallM), .d(LoadStallE), .q(LoadStallM));
+  flopenrc #(1) MDUDepStallEReg(.clk, .reset, .clear(1'b0), .en(~StallE), .d(MDUDepStallD), .q(MDUDepStallE));
+  flopenrc #(1) MDUDepStallMReg(.clk, .reset, .clear(FlushM), .en(~StallM), .d(MDUDepStallE), .q(MDUDepStallM));
 
   flopenrc #(1) StoreStallEReg(.clk, .reset, .clear(1'b0), .en(~StallE), .d(StoreStallD), .q(StoreStallE));  // don't flush the store stall during a store stall.
   flopenrc #(1) StoreStallMReg(.clk, .reset, .clear(FlushM), .en(~StallM), .d(StoreStallE), .q(StoreStallM));
@@ -117,7 +122,11 @@ module csrc import cvw::*; #(parameter cvw_t P) (
     assign CounterEvent[23] = TrapM & ~StallW & ~InterruptM;                             // exceptions taken, counted once; InstrValidNotFlushedM will be low
     // DivBusyE is never asserted on rv64gc, which divides integers in the FPU; coverage-exclusions-rv64gc.do excludes that row
     assign CounterEvent[24] = DivBusyE | FDivBusyE;                                      // division cycles
-    assign CounterEvent[31:25] = '0; // eventually give these sources, including FP instructions, I$/D$ misses, branches and mispredictions
+    // Project counters (DeiT W8A8 extensions)
+    assign CounterEvent[25] = (InstrM[6:0] == 7'b0001011) & (InstrM[31:25] == 7'b0) & (InstrM[14:12] == 3'b000) & InstrValidNotFlushedM; // xqmac8 retired
+    assign CounterEvent[26] = (InstrM[6:0] == 7'b0001011) & (InstrM[31:25] == 7'b0) & (InstrM[14:12] == 3'b001) & InstrValidNotFlushedM; // xrequant retired
+    assign CounterEvent[27] = MDUDepStallM;                                              // stalls waiting on a mul/div/xqmac8/xrequant result
+    assign CounterEvent[31:28] = '0; // eventually give these sources, including FP instructions, I$/D$ misses, branches and mispredictions
   end else begin : cevent
     assign CounterEvent[31:3] = '0;
   end

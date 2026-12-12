@@ -133,6 +133,8 @@ typedef struct packed {
   // IDIV_BITSPERCYCLE must be 1, 2, or 4
   int           IDIV_BITSPERCYCLE;
   logic         IDIV_ON_FPU;
+  logic         XQMAC_SUPPORTED;     // xqmac8: rd += dot8(int8 rs1, int8 rs2)
+  logic         XREQUANT_SUPPORTED;  // xrequant: sat8(round(rs1 * rs2 / 2^31))
 
   // Legal number of PMP entries are 0, 16, or 64
   int           PMP_ENTRIES;
