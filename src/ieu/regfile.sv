@@ -21,6 +21,9 @@ module regfile #(parameter XLEN, E_SUPPORTED, LATCH_BASED) (
   input  logic             we3,                 // Write enable
   input  logic [4:0]       a1, a2, a3,          // Source registers to read (a1, a2), destination register to write (a3)
   input  logic [4:0]       a4,                  // Third read port (xqmac8 accumulator = rd); unused logic is removed in synthesis when not connected
+  input  logic             we5,                 // Second write port enable (ld.pi pointer update)
+  input  logic [4:0]       a5,                  // Second write port address
+  input  logic [XLEN-1:0]  wd5,                 // Second write port data
   input  logic [XLEN-1:0]  wd3,                 // Write data for port 3
   output logic [XLEN-1:0]  rd1, rd2,            // Read data for ports 1, 2
   output logic [XLEN-1:0]  rd4);                // Read data for third read port
@@ -54,7 +57,10 @@ module regfile #(parameter XLEN, E_SUPPORTED, LATCH_BASED) (
   end else begin : regs
     always_ff @(negedge clk)
       if (reset) for (i=1; i<NUMREGS; i++) rf[i] <= '0;
-      else       if (we3)                  rf[a3] <= wd3;
+      else begin
+        if (we5 & (a5 != 0))                rf[a5] <= wd5;   // ld.pi pointer update (unused: tied off when POSTINC_SUPPORTED = 0)
+        if (we3)                            rf[a3] <= wd3;   // written last: the primary destination wins when a3 == a5
+      end
   end
 
   assign rd1 = (a1 != 0) ? rf[a1] : 0;

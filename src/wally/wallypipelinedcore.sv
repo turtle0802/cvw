@@ -49,6 +49,7 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
   logic [P.XLEN-1:0]             ForwardedSrcCE;                // xqmac8 accumulator operand
   logic                          XqmacE, XrequantE;             // custom-0 instructions in Execute
   logic                          MDUDepStallD;                  // MDU result dependency stall (perf counter)
+  logic                          LpSetupE;                      // lp.setup in Execute (hardware loop)
   logic [P.XLEN-1:0]             SrcAM;
   logic [2:0]                    Funct3E;
   logic [31:0]                   InstrD;
@@ -175,6 +176,7 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
     .ICacheAccess, .ICacheMiss,
     // Execute
     .PCLinkE, .PCSrcE, .IEUAdrE, .IEUAdrM, .PCE, .BPWrongE, .BPRedirectD, .BPWrongM,
+    .LpSetupE, .LpCountE(ForwardedSrcAE),
     // Mem
     .CommittedF, .EPCM, .TrapVectorM, .RetM, .TrapM, .InvalidateICacheM, .CSRWriteFenceM,
     .InstrD, .InstrM, .InstrOrigM, .PCM, .PCSpillM, .IClassM, .BPDirWrongM,
@@ -194,7 +196,7 @@ module wallypipelinedcore import cvw::*; #(parameter cvw_t P) (
     .InstrD, .STATUS_FS, .ENVCFG_CBE, .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
     // Execute Stage interface
     .PCE, .PCLinkE, .FWriteIntE, .FCvtIntE, .IEUAdrE, .IntDivE, .W64E,
-    .Funct3E, .ForwardedSrcAE, .ForwardedSrcBE, .ForwardedSrcCE, .XqmacE, .XrequantE, .MDUDepStallD, .MDUActiveE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
+    .Funct3E, .ForwardedSrcAE, .ForwardedSrcBE, .ForwardedSrcCE, .XqmacE, .XrequantE, .MDUDepStallD, .LpSetupE, .MDUActiveE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
     // Memory stage interface
     .SquashSCW,  // from LSU
     .MemRWE,     // read/write control goes to LSU

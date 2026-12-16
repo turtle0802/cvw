@@ -126,7 +126,9 @@ module csrc import cvw::*; #(parameter cvw_t P) (
     assign CounterEvent[25] = (InstrM[6:0] == 7'b0001011) & (InstrM[31:25] == 7'b0) & (InstrM[14:12] == 3'b000) & InstrValidNotFlushedM; // xqmac8 retired
     assign CounterEvent[26] = (InstrM[6:0] == 7'b0001011) & (InstrM[31:25] == 7'b0) & (InstrM[14:12] == 3'b001) & InstrValidNotFlushedM; // xrequant retired
     assign CounterEvent[27] = MDUDepStallM;                                              // stalls waiting on a mul/div/xqmac8/xrequant result
-    assign CounterEvent[31:28] = '0; // eventually give these sources, including FP instructions, I$/D$ misses, branches and mispredictions
+    assign CounterEvent[28] = (InstrM[6:0] == 7'b0101011) & (InstrM[14:12] == 3'b011) & InstrValidNotFlushedM; // ld.pi retired
+    assign CounterEvent[29] = (InstrM[6:0] == 7'b0101011) & (InstrM[14:12] == 3'b000) & InstrValidNotFlushedM; // lp.setup retired
+    assign CounterEvent[31:30] = '0; // eventually give these sources, including FP instructions, I$/D$ misses, branches and mispredictions
   end else begin : cevent
     assign CounterEvent[31:3] = '0;
   end

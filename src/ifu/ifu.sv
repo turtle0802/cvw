@@ -38,6 +38,8 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   // Execute
   output logic [P.XLEN-1:0]        PCLinkE,                                  // The address following the branch instruction. (AKA Fall through address)
   input  logic                     PCSrcE,                                   // Execution stage branch is taken
+  input  logic                     LpSetupE,                                 // lp.setup in Execute (hardware loop)
+  input  logic [P.XLEN-1:0]        LpCountE,                                 // lp.setup iteration count (rs1)
   input  logic [P.XLEN-1:0]        IEUAdrE,                                  // The branch/jump target address
   input  logic [P.XLEN-1:0]        IEUAdrM,                                  // The branch/jump target address
   output logic [P.XLEN-1:0]        PCE,                                      // Execution stage instruction address
@@ -382,13 +384,28 @@ module ifu import cvw::*; #(parameter cvw_t P) (
   ////////////////////////////////////////////////////////////////////////////////////////////////
   // Branch and Jump Predictor
   ////////////////////////////////////////////////////////////////////////////////////////////////
+  ////////////////////////////////////////////////////////////////////////////////////////////////
+  // Hardware loop (custom lp.setup); requires the dynamic branch predictor
+  ////////////////////////////////////////////////////////////////////////////////////////////////
+  logic              LoopActiveF, LoopBackF, LoopBackE;
+  logic [P.XLEN-1:0] LpStart;
+  if (P.HWLOOP_SUPPORTED) begin : hwloop
+    hwloop #(P) hwloop(.clk, .reset, .StallF, .StallD, .StallE, .FlushD, .FlushE, .FlushM,
+      .LpSetupE, .LpCountE, .LpEndE(IEUAdrE), .LpStartE(PCLinkE), .PCF,
+      .LoopActiveF, .LoopBackF, .LoopBackE, .LpStart);
+  end else begin : nohwloop
+    assign {LoopActiveF, LoopBackF, LoopBackE} = '0;
+    assign LpStart = '0;
+  end
+
   if (P.BPRED_SUPPORTED) begin : bpred
     bpred #(P) bpred(.clk, .reset,
                 .StallF, .StallD, .StallE, .StallM, .StallW,
                 .FlushD, .FlushE, .FlushM, .FlushW, .InstrValidD, .InstrValidE,
                 .BranchD, .BranchE, .JumpD, .JumpE,
                 .InstrD, .PCNextF, .PCPlus2or4F, .PC1NextF, .PCE, .PCM, .PCSrcE, .IEUAdrE, .IEUAdrM, .PCF, .NextValidPCE,
-                .PCD, .PCLinkE, .IClassM, .BPWrongE, .BPRedirectD, .PostSpillInstrRawF, .BPWrongM,
+                .PCD, .PCLinkE, .LoopActiveF, .LoopBackF, .LoopBackE, .LpStart,
+                .IClassM, .BPWrongE, .BPRedirectD, .PostSpillInstrRawF, .BPWrongM,
                 .BPDirWrongM, .BTAWrongM, .RASPredPCWrongM, .IClassWrongM);
 
   end else begin : bpred

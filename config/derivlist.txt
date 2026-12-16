@@ -1742,3 +1742,13 @@ XREQUANT_SUPPORTED  1
 
 deriv syn_sram_rv64imc_nn_x1 rv64imc_nn_x1 syn_sram_rv32e
 deriv syn_sram_rv64imc_nn_x2 rv64imc_nn_x2 syn_sram_rv32e
+
+# Extension configurations: X3 = X2 + ld.pi, X4 = X3 + lp.setup
+deriv rv64imc_nn_x3 rv64imc_nn_x2
+POSTINC_SUPPORTED   1
+
+deriv rv64imc_nn_x4 rv64imc_nn_x3
+HWLOOP_SUPPORTED    1
+
+deriv syn_sram_rv64imc_nn_x3 rv64imc_nn_x3 syn_sram_rv32e
+deriv syn_sram_rv64imc_nn_x4 rv64imc_nn_x4 syn_sram_rv32e

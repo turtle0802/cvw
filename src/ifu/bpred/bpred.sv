@@ -42,6 +42,11 @@ module bpred import cvw::*; #(parameter cvw_t P) (
   input  logic [P.XLEN-1:0] IEUAdrE,                   // The branch/jump target address
   input  logic [P.XLEN-1:0] IEUAdrM,                   // The branch/jump target address
   input  logic [P.XLEN-1:0] PCLinkE,                   // The address following the branch instruction. (AKA Fall through address)
+  // Hardware loop (hwloop.sv); all zero when HWLOOP_SUPPORTED = 0
+  input  logic              LoopActiveF,               // loop running: ignore predictions inside the body
+  input  logic              LoopBackF,                 // fetch LpStart next
+  input  logic              LoopBackE,                 // Execute instruction was followed by a loop-back
+  input  logic [P.XLEN-1:0] LpStart,                   // loop-back target
   output logic [3:0]        IClassM,                   // The valid instruction class. 1-hot encoded as {call, return, jump, branch}
 
   // Report branch prediction status
@@ -162,11 +167,13 @@ module bpred import cvw::*; #(parameter cvw_t P) (
     assign BPPCSrcF = (BPBranchF & BPDirF[1]) | BPJumpF;
     mux2 #(P.XLEN) pcmuxbp(BPBTAF, RASPCF, BPReturnF, BPPCF);
     // Selects the BP or PC+2/4.
-    mux2 #(P.XLEN) pcmux0(PCPlus2or4F, BPPCF, BPPCSrcF, PC0NextF);
+    // Hardware loop: loop-back has priority; predictions are ignored while a loop is active
+    assign PC0NextF = LoopBackF ? LpStart : ((BPPCSrcF & ~LoopActiveF) ? BPPCF : PCPlus2or4F);
     // If the prediction is wrong select the correct address.
     mux2 #(P.XLEN) pcmux1(PC0NextF, PCCorrectE, BPWrongE, PC1NextF);
     // Correct branch/jump target.
-    mux2 #(P.XLEN) pccorrectemux(PCLinkE, IEUAdrE, PCSrcE, PCCorrectE);
+    // after the last body instruction of a looping hardware loop the correct next PC is LpStart
+    assign PCCorrectE = LoopBackE ? LpStart : (PCSrcE ? IEUAdrE : PCLinkE);
 
     // If the fence/csrw was predicted as a taken branch then we select PCF, rather than PCE.
     // Effectively this is PCM+4 or the non-existent PCLinkM

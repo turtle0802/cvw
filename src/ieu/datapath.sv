@@ -30,6 +30,9 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   input  logic              StallE, FlushE,          // Stall, flush Execute stage
   input  logic [1:0]        ForwardAE, ForwardBE,    // Forward ALU operands from later stages
   input  logic [1:0]        ForwardCE,               // Forward xqmac8 accumulator (rd as source) from later stages
+  input  logic              PostIncE,                // ld.pi in Execute: memory address is rs1
+  input  logic              PostIncW,                // ld.pi in Writeback: write rs1 <- rs1 + imm on the second port
+  input  logic [4:0]        Rs1W,                    // rs1 of the Writeback instruction
   input  logic              W64E, UW64E,             // W64/.uw-type instruction
   input  logic              SubArithE,               // Subtraction or arithmetic shift
   input  logic              ALUSrcAE, ALUSrcBE,      // ALU operands
@@ -86,7 +89,8 @@ module datapath import cvw::*; #(parameter cvw_t P) (
 
   // Decode stage
   logic [P.XLEN-1:0] R3D;                            // Third read port: rd of the instruction in Decode (xqmac8 accumulator)
-  regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, InstrD[11:7], ResultW, R1D, R2D, R3D);
+  regfile #(P.XLEN, P.E_SUPPORTED, P.LATCH_BASED_REGISTERFILE) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, InstrD[11:7],
+    P.POSTINC_SUPPORTED & PostIncW, Rs1W, IFResultW, ResultW, R1D, R2D, R3D);
   extend #(P)        ext(.InstrD(InstrD[31:7]), .ImmSrcD, .ImmExtD);
 
   // Execute stage pipeline register and logic
@@ -94,12 +98,13 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   flopenrc #(P.XLEN) RD2EReg(clk, reset, FlushE, ~StallE, R2D, R2E);
   flopenrc #(P.XLEN) ImmExtEReg(clk, reset, FlushE, ~StallE, ImmExtD, ImmExtE);
 
-  mux3  #(P.XLEN)  faemux(R1E, ResultW, IFResultM, ForwardAE, ForwardedSrcAE);
-  mux3  #(P.XLEN)  fbemux(R2E, ResultW, IFResultM, ForwardBE, ForwardedSrcBE);
+  // Forwarding: 00 register file, 01 ResultW, 10 IFResultM, 11 IFResultW (ld.pi pointer update in Writeback)
+  mux4  #(P.XLEN)  faemux(R1E, ResultW, IFResultM, IFResultW, ForwardAE, ForwardedSrcAE);
+  mux4  #(P.XLEN)  fbemux(R2E, ResultW, IFResultM, IFResultW, ForwardBE, ForwardedSrcBE);
   if (P.XQMAC_SUPPORTED) begin : xqmacsrc
     logic [P.XLEN-1:0] R3E;
     flopenrc #(P.XLEN) RD3EReg(clk, reset, FlushE, ~StallE, R3D, R3E);
-    mux3  #(P.XLEN)  fcemux(R3E, ResultW, IFResultM, ForwardCE, ForwardedSrcCE);
+    mux4  #(P.XLEN)  fcemux(R3E, ResultW, IFResultM, IFResultW, ForwardCE, ForwardedSrcCE);
   end else begin : noxqmacsrc
     assign ForwardedSrcCE = '0;
   end
@@ -109,7 +114,12 @@ module datapath import cvw::*; #(parameter cvw_t P) (
   alu   #(P)       alu(SrcAE, SrcBE, W64E, UW64E, SubArithE, ALUSelectE, BSelectE, ZBBSelectE, Funct3E, Funct7E, Rs2E, BALUControlE, BMUActiveE, CZeroE, ALUResultE, IEUAdrRawE);
   // jalr sets the least significant bit of the target address to zero.  jal and branch targets are
   // always even, so masking on JumpE alone is sufficient and leaves load/store addresses untouched.
-  assign IEUAdrE = {IEUAdrRawE[P.XLEN-1:1], IEUAdrRawE[0] & ~JumpE};
+  // ld.pi accesses memory at rs1; the ALU's rs1 + imm becomes the pointer update (IEUResultE)
+  if (P.POSTINC_SUPPORTED) begin : postincadr
+    assign IEUAdrE = PostIncE ? ForwardedSrcAE : {IEUAdrRawE[P.XLEN-1:1], IEUAdrRawE[0] & ~JumpE};
+  end else begin : adr
+    assign IEUAdrE = {IEUAdrRawE[P.XLEN-1:1], IEUAdrRawE[0] & ~JumpE};
+  end
   mux2  #(P.XLEN)  altresultmux(ImmExtE, PCLinkE, JumpE, AltResultE);
   mux2  #(P.XLEN)  ieuresultmux(ALUResultE, AltResultE, ALUResultSrcE, IEUResultE);
 

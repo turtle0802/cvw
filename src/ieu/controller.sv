@@ -62,6 +62,10 @@ module controller import cvw::*; #(parameter cvw_t P) (
   output logic [1:0]  ForwardCE,               // Forwarding select for the xqmac8 accumulator (rd read as a source)
   output logic        XqmacE, XrequantE,       // Custom-0 xqmac8 / xrequant in Execute stage (to MDU)
   output logic        MDUDepStallD,            // Stall caused by an instruction depending on an MDU result (perf counter)
+  output logic        PostIncE,                // ld.pi in Execute: memory address = rs1 (not rs1 + imm)
+  output logic        PostIncW,                // ld.pi in Writeback: second register write rs1 <- rs1 + imm
+  output logic [4:0]  Rs1W,                    // rs1 of the Writeback instruction (ld.pi second destination)
+  output logic        LpSetupE,                // lp.setup in Execute (loads the hardware-loop registers in the IFU)
   // Memory stage control signals
   input  logic        StallM, FlushM,          // Stall, flush Memory stage
   output logic [1:0]  MemRWE,                  // Mem read/write: MemRWE[1] = 1 for read, MemRWE[0] = 1 for write
@@ -156,6 +160,10 @@ module controller import cvw::*; #(parameter cvw_t P) (
   logic        BUW64D;                         // Indicates if it is a .uw type B instruction in Decode Stage
   logic        XqmacFunctD, XrequantFunctD;    // Custom-0 funct3/funct7 decode for xqmac8 / xrequant
   logic        XqmacD, XrequantD;              // xqmac8 / xrequant in Decode stage
+  logic        PostIncFunctD, LpSetupFunctD;   // custom-1 decode for ld.pi / lp.setup
+  logic        PostIncD, PostIncM;             // ld.pi in Decode / Memory
+  logic        LpSetupD;                       // lp.setup in Decode
+  logic [4:0]  Rs1M;                           // rs1 of the Memory instruction (ld.pi second destination)
 
   // Extract fields
   assign OpD     = InstrD[6:0];
@@ -244,6 +252,12 @@ module controller import cvw::*; #(parameter cvw_t P) (
   assign XqmacFunctD    = P.XQMAC_SUPPORTED    & (P.XLEN == 64) & (Funct7D == 7'b0000000) & (Funct3D == 3'b000);
   assign XrequantFunctD = P.XREQUANT_SUPPORTED & (P.XLEN == 64) & (Funct7D == 7'b0000000) & (Funct3D == 3'b001);
 
+  // Custom-1 (opcode 0101011) extension instructions, RV64 only
+  //   ld.pi    rd, (rs1), imm : funct3 = 011             rd = M64[rs1]; rs1 = rs1 + sext(imm)
+  //   lp.setup rs1, imm       : funct3 = 000, rd = x0    lp_start = pc + 4; lp_end = pc + sext(imm); lp_count = rs1
+  assign PostIncFunctD = P.POSTINC_SUPPORTED & (P.XLEN == 64) & (Funct3D == 3'b011);
+  assign LpSetupFunctD = P.HWLOOP_SUPPORTED  & (P.XLEN == 64) & (Funct3D == 3'b000) & (RdD == 5'b0);
+
   // Main Instruction Decoder
   /* verilator lint_off CASEINCOMPLETE */
   always_comb begin
@@ -290,6 +304,10 @@ module controller import cvw::*; #(parameter cvw_t P) (
                       ControlsD = `CTRLW'b1_000_00_00_011_0_0_0_0_1_0_0_0_1_00_0_0; // W-type Multiply/Divide
       7'b0001011: if (XqmacFunctD | XrequantFunctD)
                       ControlsD = `CTRLW'b1_000_00_00_011_0_0_0_0_0_0_0_0_1_00_0_0; // custom-0: xqmac8 / xrequant execute in the MDU
+      7'b0101011: if (PostIncFunctD)
+                      ControlsD = `CTRLW'b1_000_01_10_001_0_0_0_0_0_0_0_0_0_00_0_0; // ld.pi: a 64-bit load; ALU computes rs1 + imm for the rs1 update
+                  else if (LpSetupFunctD)
+                      ControlsD = `CTRLW'b0_000_11_00_000_0_0_0_0_0_0_0_0_0_00_0_0; // lp.setup: ALU computes pc + imm (lp_end) like auipc, no register write
       7'b1100011: if (BFunctD)
                       ControlsD = `CTRLW'b0_010_11_00_000_1_0_0_0_0_0_0_0_0_00_0_0; // branches
       7'b1100111: if (JRFunctD)
@@ -315,6 +333,8 @@ module controller import cvw::*; #(parameter cvw_t P) (
 
   assign XqmacD    = (OpD == 7'b0001011) & XqmacFunctD    & ~IllegalIEUFPUInstrD;
   assign XrequantD = (OpD == 7'b0001011) & XrequantFunctD & ~IllegalIEUFPUInstrD;
+  assign PostIncD  = (OpD == 7'b0101011) & PostIncFunctD  & ~IllegalIEUFPUInstrD;
+  assign LpSetupD  = (OpD == 7'b0101011) & LpSetupFunctD  & ~IllegalIEUFPUInstrD;
 
   assign CSRZeroSrcD = (Rs1D == 0);                                     // Is a CSR instruction using zero as the source?
   assign CSRWriteD = CSRReadD & !(CSRZeroSrcD & InstrD[13]);            // Don't write if setting or clearing zeros
@@ -439,7 +459,7 @@ module controller import cvw::*; #(parameter cvw_t P) (
   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);
-  flopenrc #(2)  XcustomEReg(clk, reset, FlushE, ~StallE, {XqmacD, XrequantD}, {XqmacE, XrequantE});
+  flopenrc #(4)  XcustomEReg(clk, reset, FlushE, ~StallE, {XqmacD, XrequantD, PostIncD, LpSetupD}, {XqmacE, XrequantE, PostIncE, LpSetupE});
 
   // Branch Logic
   //  The comparator handles both signed and unsigned branches using BranchSignedE
@@ -462,36 +482,34 @@ module controller import cvw::*; #(parameter cvw_t P) (
                              {RegWriteE, ResultSrcE, MemRWE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, FWriteIntE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, InstrValidE, IntDivE, CMOpE, LSUPrefetchE},
                              {RegWriteM, ResultSrcM, MemRWM, CSRReadM, CSRWriteM, PrivilegedM, Funct3M, FWriteIntM, AtomicM, InvalidateICacheM, FlushDCacheM, FenceM, InstrValidM, IntDivM, CMOpM, LSUPrefetchM});
   flopenrc #(5)  RdMReg(clk, reset, FlushM, ~StallM, RdE, RdM);
+  flopenrc #(6)  PostIncMReg(clk, reset, FlushM, ~StallM, {PostIncE, Rs1E}, {PostIncM, Rs1M});
 
   // Writeback stage pipeline control register
   flopenrc #(5) controlregW(clk, reset, FlushW, ~StallW,
                             {RegWriteM, ResultSrcM, IntDivM},
                             {RegWriteW, ResultSrcW, IntDivW});
   flopenrc #(5) RdWReg(clk, reset, FlushW, ~StallW, RdM, RdW);
+  flopenrc #(6) PostIncWReg(clk, reset, FlushW, ~StallW, {PostIncM, Rs1M}, {PostIncW, Rs1W});
 
   // Flush F, D, and E stages on a CSR write or Fence.I or SFence.VMA
   assign CSRWriteFenceM = CSRWriteM | FenceM;
 
-  // Forwarding logic: 10 forwards IFResultM from Memory stage, 01 forwards ResultW from Writeback stage
-  always_comb begin
-    ForwardAE = 2'b00;
-    ForwardBE = 2'b00;
-    if (Rs1E != 5'b0)
-      if      ((Rs1E == RdM) & RegWriteM) ForwardAE = 2'b10;
-      else if ((Rs1E == RdW) & RegWriteW) ForwardAE = 2'b01;
+  // Forwarding logic: 10 forwards IFResultM from Memory stage, 01 forwards ResultW from Writeback stage,
+  // 11 forwards IFResultW: the rs1 + imm update of an ld.pi in Writeback (its second destination).
+  // In Memory, an ld.pi's IFResultM already is rs1 + imm (ALU result), so 10 serves both destinations.
+  // Priority: youngest stage first; within a stage the primary destination rd wins (rd == rs1 → load data).
+  function automatic logic [1:0] fwdsel(input logic [4:0] Rs);
+    if (Rs == 5'b0)                                    fwdsel = 2'b00;
+    else if (((Rs == RdM) & RegWriteM) | (PostIncM & (Rs == Rs1M))) fwdsel = 2'b10;
+    else if ((Rs == RdW) & RegWriteW)                  fwdsel = 2'b01;
+    else if (PostIncW & (Rs == Rs1W))                  fwdsel = 2'b11;
+    else                                               fwdsel = 2'b00;
+  endfunction
 
-    if (Rs2E != 5'b0)
-      if      ((Rs2E == RdM) & RegWriteM) ForwardBE = 2'b10;
-      else if ((Rs2E == RdW) & RegWriteW) ForwardBE = 2'b01;
-  end
-
+  assign ForwardAE = fwdsel(Rs1E);
+  assign ForwardBE = fwdsel(Rs2E);
   // xqmac8 reads rd as its accumulator: third forwarding path, same priority as A/B
-  always_comb begin
-    ForwardCE = 2'b00;
-    if (XqmacE & (RdE != 5'b0))
-      if      ((RdE == RdM) & RegWriteM) ForwardCE = 2'b10;
-      else if ((RdE == RdW) & RegWriteW) ForwardCE = 2'b01;
-  end
+  assign ForwardCE = XqmacE ? fwdsel(RdE) : 2'b00;
 
   // Stall on dependent operations that finish in Mem Stage and can't bypass in time
   // Structural hazard causes stall if any of these events occur

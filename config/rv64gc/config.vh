@@ -234,3 +234,5 @@ localparam logic LATCH_BASED_REGISTERFILE = 0; // integer register file built fr
 // Project custom extensions (DeiT W8A8): packed INT8 MAC and requantization
 localparam logic XQMAC_SUPPORTED = 0;
 localparam logic XREQUANT_SUPPORTED = 0;
+localparam logic POSTINC_SUPPORTED = 0;
+localparam logic HWLOOP_SUPPORTED = 0;

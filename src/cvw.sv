@@ -135,6 +135,8 @@ typedef struct packed {
   logic         IDIV_ON_FPU;
   logic         XQMAC_SUPPORTED;     // xqmac8: rd += dot8(int8 rs1, int8 rs2)
   logic         XREQUANT_SUPPORTED;  // xrequant: sat8(round(rs1 * rs2 / 2^31))
+  logic         POSTINC_SUPPORTED;   // ld.pi: rd = M64[rs1]; rs1 += imm
+  logic         HWLOOP_SUPPORTED;    // lp.setup: zero-overhead single-level hardware loop
 
   // Legal number of PMP entries are 0, 16, or 64
   int           PMP_ENTRIES;
