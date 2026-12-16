@@ -11,7 +11,6 @@ if { [info exists ::env(RISCV)] } {
   set timing_lib ../addins
 }
 
-# TSMC library locations (SYN_pdk, SYN_TLU, SYN_MW, SYN_memory) come from the environment (site-setup.sh / site-setup.csh)
 if {$tech == "sky130"} {
     set s8lib $timing_lib/sky130_osu_sc_t12/12T_ms/lib
     lappend search_path $s8lib
@@ -19,20 +18,44 @@ if {$tech == "sky130"} {
     set s9lib $timing_lib/sky90/sky90_sc/V1.7.4/lib
     lappend search_path $s9lib
 } elseif {$tech == "tsmc28"} {
-    set s10lib $::env(SYN_pdk)/TSMCHOME/digital/Front_End/timing_power_noise/NLDM/tcbn28hpcplusbwp30p140_180a
+    set s10lib $SYN_pdk/TSMCHOME/digital/Front_End/timing_power_noise/NLDM/tcbn28hpcplusbwp30p140_180a
     lappend search_path $s10lib
 } elseif {$tech == "tsmc28psyn"} {
-    set s10lib $::env(SYN_pdk)/TSMCHOME/digital/Front_End/timing_power_noise/NLDM/tcbn28hpcplusbwp30p140_180a
+    set s10lib $SYN_pdk/TSMCHOME/digital/Front_End/timing_power_noise/NLDM/tcbn28hpcplusbwp30p140_180a
     lappend search_path $s10lib
     set TLUPLUS true
     set mw_logic1_net VDD
     set mw_logic0_net VSS
-    set CAPTABLE $::env(SYN_TLU)/1p8m/
-    set MW_REFERENCE_LIBRARY $::env(SYN_MW)
+    set CAPTABLE $SYN_TLU/1p8m/
+    set MW_REFERENCE_LIBRARY $SYN_MW
     set MW_TECH_FILE tcbn28hpcplusbwp30p140
     set MIN_TLU_FILE $CAPTABLE/crn28hpc+_1p08m+ut-alrdl_5x1z1u_rcbest.tluplus
     set MAX_TLU_FILE $CAPTABLE/crn28hpc+_1p08m+ut-alrdl_5x1z1u_rcworst.tluplus
     set PRS_MAP_FILE $MW_REFERENCE_LIBRARY/astro_layername.map
+} elseif {$tech == "saed32" || $tech == "saed32psyn"} {
+    set saed_rvt_lib $::env(SAED32)/lib/stdcell_rvt/db_nldm
+    lappend search_path $saed_rvt_lib
+    set saed_sram_lib $::env(SAED32)/lib/sram/db_nldm
+    lappend search_path $saed_sram_lib
+    if {$tech == "saed32psyn"} {
+        set TLUPLUS true
+        set mw_logic1_net VDD
+        set mw_logic0_net VSS
+        # -- EE Workstation (commented out: this checkout is set up for NTHUCAD) --#
+        # set MW_REFERENCE_LIBRARY $::env(SAED32)/tech/milkyway
+        # set MW_TECH_FILE saed32nm_1p9m_mw
+        # set MIN_TLU_FILE $::env(SAED32)/tech/star_rcxt/saed32nm_1p9m_Cmin.tluplus
+        # set MAX_TLU_FILE $::env(SAED32)/tech/star_rcxt/saed32nm_1p9m_Cmax.tluplus
+        # set PRS_MAP_FILE $::env(SAED32)/tech/star_rcxt/saed32nm_tf_itf_tluplus.map
+
+        # -- NTHUCAD --#
+        set MW_REFERENCE_LIBRARY $::env(SAED32)/tech/tf
+        set MW_TECH_FILE saed32nm_1p9m
+        set MIN_TLU_FILE $::env(SAED32)/tech/starrc/min/saed32nm_1p9m_Cmin.tluplus
+        set MAX_TLU_FILE $::env(SAED32)/tech/starrc/max/saed32nm_1p9m_Cmax.tluplus
+        set PRS_MAP_FILE $::env(SAED32)/tech/starrc/saed32nm_tf_itf_tluplus.map
+        # -----------------------------------#
+    }
 }
 
 # Synthetic libraries
@@ -48,21 +71,18 @@ if {$tech == "sky130"} {
     lappend target_library $s9lib/scc9gena_tt_1.2v_25C.db
 } elseif {$tech == "tsmc28"} {
     lappend target_library $s10lib/tcbn28hpcplusbwp30p140tt0p9v25c.db
-    # SRAM macro timing, so designs with USE_SRAM = 1 time through the caches
-    if {[info exists ::env(SYN_memory)]} {
-        foreach m {ts1n28hpcpsvtb64x128m4sw_180a/NLDM/ts1n28hpcpsvtb64x128m4sw ts1n28hpcpsvtb64x44m4sw_180a/NLDM/ts1n28hpcpsvtb64x44m4sw
-                   tsdn28hpcpa1024x68m4mw_130a/NLDM/tsdn28hpcpa1024x68m4mw tsdn28hpcpa64x32m4mw_130a/NLDM/tsdn28hpcpa64x32m4mw} {
-            lappend target_library $::env(SYN_memory)/${m}_tt0p9v25c.db
-        }
-    } elseif {[info exists ::env(CONFIGDIR)] && ![catch {exec grep -q {USE_SRAM *= *1} $::env(CONFIGDIR)/config.vh}]} {
-        # without the macros, the caches of a USE_SRAM = 1 configuration would be unlinked black boxes
-        puts "Error: SYN_memory is not set, so the SRAM macros of this USE_SRAM = 1 configuration cannot be linked"
-        exit 1
-    }
 } elseif {$tech == "tsmc28psyn"} {
     set mw_reference_library [list ]
     lappend target_library $s10lib/tcbn28hpcplusbwp30p140tt0p9v25c.db
     lappend mw_reference_library $MW_REFERENCE_LIBRARY/tcbn28hpcplusbwp30p140
+} elseif {$tech == "saed32" || $tech == "saed32psyn"} {
+    lappend target_library $saed_rvt_lib/saed32rvt_tt1p05v25c.db
+    lappend target_library $saed_sram_lib/saed32sram_tt1p05v25c.db
+    if {$tech == "saed32psyn"} {
+        set mw_reference_library [list \
+            $::env(SAED32)/lib/stdcell_rvt/milkyway/saed32nm_rvt_1p9m \
+            $::env(SAED32)/lib/sram/milkyway/SRAM32NM]
+    }
 }
 
 # Set up DesignWare cache read and write directories to speed up compile.
@@ -74,10 +94,10 @@ lappend search_path ./scripts
 lappend search_path ./hdl
 lappend search_path ./mapped
 if {($tech == "tsmc28psyn")} {
-    lappend target_library $::env(SYN_memory)/ts1n28hpcpsvtb64x128m4sw_180a/NLDM/ts1n28hpcpsvtb64x128m4sw_tt0p9v25c.db
-    lappend target_library $::env(SYN_memory)/ts1n28hpcpsvtb64x44m4sw_180a/NLDM/ts1n28hpcpsvtb64x44m4sw_tt0p9v25c.db
-    lappend target_library $::env(SYN_memory)/tsdn28hpcpa1024x68m4mw_130a/NLDM/tsdn28hpcpa1024x68m4mw_tt0p9v25c.db
-    lappend target_library $::env(SYN_memory)/tsdn28hpcpa64x32m4mw_130a/NLDM/tsdn28hpcpa64x32m4mw_tt0p9v25c.db
+    lappend target_library $SYN_memory/ts1n28hpcpsvtb64x128m4sw_180a/NLDM/ts1n28hpcpsvtb64x128m4sw_tt0p9v25c.db
+    lappend target_library $SYN_memory/ts1n28hpcpsvtb64x44m4sw_180a/NLDM/ts1n28hpcpsvtb64x44m4sw_tt0p9v25c.db
+    lappend target_library $SYN_memory/tsdn28hpcpa1024x68m4mw_130a/NLDM/tsdn28hpcpa1024x68m4mw_tt0p9v25c.db
+    lappend target_library $SYN_memory/tsdn28hpcpa64x32m4mw_130a/NLDM/tsdn28hpcpa64x32m4mw_tt0p9v25c.db
     lappend mw_reference_library $MW_REFERENCE_LIBRARY/ts1n28hpcpsvtb64x44m4sw
     lappend mw_reference_library $MW_REFERENCE_LIBRARY/ts1n28hpcpsvtb64x128m4sw
     lappend mw_reference_library $MW_REFERENCE_LIBRARY/tsdn28hpcpa1024x68m4mw
