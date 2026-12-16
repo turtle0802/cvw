@@ -1752,3 +1752,19 @@ HWLOOP_SUPPORTED    1
 
 deriv syn_sram_rv64imc_nn_x3 rv64imc_nn_x3 syn_sram_rv32e
 deriv syn_sram_rv64imc_nn_x4 rv64imc_nn_x4 syn_sram_rv32e
+
+# Memory-latency sensitivity study: every AHB beat waits RAM_LATENCY cycles (a 64-byte line = 8 beats)
+deriv rv64imc_nn_lat8 rv64imc_nn
+RAM_LATENCY         32'd8
+
+deriv rv64imc_nn_x2_lat4 rv64imc_nn_x2
+RAM_LATENCY         32'd4
+
+deriv rv64imc_nn_x2_lat8 rv64imc_nn_x2
+RAM_LATENCY         32'd8
+
+deriv rv64imc_nn_x4_lat4 rv64imc_nn_x4
+RAM_LATENCY         32'd4
+
+deriv rv64imc_nn_x4_lat8 rv64imc_nn_x4
+RAM_LATENCY         32'd8
